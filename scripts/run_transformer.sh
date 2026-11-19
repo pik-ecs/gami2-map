@@ -17,7 +17,7 @@ source "$(dirname "$0")/common.sh"
 
 TASK="inout"
 
-# Any of config.py's TRANSFORMER checkpoints: bert, scibert, bge-base, climatebert
+# Any of config.py's TRANSFORMER checkpoints: bert, scibert, bge-base, climatebert, modernbert
 MODELS=(scibert)
 
 VALIDATION_ONLY=true
@@ -28,7 +28,7 @@ EARLY_STOPPING_PATIENCE="2"
 
 PRUNE_FROM_EPOCH=""
 
-EXTRA_ARGS=(--set learning_rate=1e-5,5e-5 --set epochs=12)
+#EXTRA_ARGS=(--set learning_rate=1e-5,5e-5 --set epochs=12)
 
 # -------------------------------------------------------------------------------------------
 

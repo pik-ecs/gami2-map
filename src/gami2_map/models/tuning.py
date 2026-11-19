@@ -56,11 +56,6 @@ def suggest_params(
     return params
 
 
-# Pruning (see tune): no trial is pruned until PRUNE_STARTUP_TRIALS have finished, giving the
-# median something to go on
-PRUNE_STARTUP_TRIALS = 5
-
-
 def tune(
     score: Callable[[dict, Callable | None], dict[str, float]],
     space: dict,
@@ -71,6 +66,7 @@ def tune(
     params: dict | None = None,
     trials_path: Path | None = None,
     prune_from_epoch: int | None = None,
+    prune_startup_trials: int = 0,
 ) -> tuple[dict, dict[str, float]]:
     """Search `space` for the settings whose `score(settings, report)[metric]` is best;
     `params` are fixed in every trial. Returns the best settings (with `params`) and their
@@ -78,8 +74,9 @@ def tune(
 
     With `prune_from_epoch` (pruning), `report` is a function `score` calls after each epoch
     with report(epoch, metrics); from that epoch on, it raises optuna.TrialPruned when the
-    trial falls behind the median of earlier ones (so slow starters get a chance). None: no
-    pruning, and `report` is None."""
+    trial falls behind the median of earlier ones (so slow starters get a chance), but only
+    once `prune_startup_trials` trials have finished. None: no pruning, and `report` is
+    None."""
     params = params or {}
     prune = prune_from_epoch is not None
 
@@ -119,7 +116,7 @@ def tune(
 
     pruner = (
         optuna.pruners.MedianPruner(
-            n_startup_trials=PRUNE_STARTUP_TRIALS, n_warmup_steps=prune_from_epoch
+            n_startup_trials=prune_startup_trials, n_warmup_steps=prune_from_epoch
         )
         if prune
         else optuna.pruners.NopPruner()

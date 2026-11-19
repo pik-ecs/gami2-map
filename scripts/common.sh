@@ -2,12 +2,18 @@
 #
 #     run_models <command> <log name> <model>...
 #
-# runs `uv run <command> $TASK --model <model>` for each model, one after another, with the
+# runs `$RUNNER <command> $TASK --model <model>` for each model, one after another, with the
 # options printed by the calling script's model_args <model>, then --validation-only or
 # --no-validation-only (from VALIDATION_ONLY), then EXTRA_ARGS. Later options win, so
 # EXTRA_ARGS (and the script's own arguments, appended to it) override the settings.
 # Each run's output goes to logs/<log name>/<timestamp>/<model>.log; a failed run is
 # reported and skipped.
+#
+# RUNNER is "uv run" unless set. Set it empty (RUNNER= bash scripts/run_transformer.sh) to run
+# the installed command directly, e.g. on Colab after requirements-colab.txt, where `uv run`
+# would install everything in pyproject.toml.
+
+RUNNER=${RUNNER-uv run}
 
 run_models() {
     local command=$1 name=$2
@@ -23,9 +29,10 @@ run_models() {
     local failed=() model
     for model in "$@"; do
         echo "=== $model ($(date +%H:%M:%S))"
-        # model_args is split into words on purpose: it prints options, none with spaces
-        # shellcheck disable=SC2046
-        if uv run "$command" "$TASK" --model "$model" $(model_args "$model") "$validation" \
+        # RUNNER ("uv run", or nothing) and model_args (options, none with spaces) are split
+        # into words on purpose
+        # shellcheck disable=SC2046,SC2086
+        if $RUNNER "$command" "$TASK" --model "$model" $(model_args "$model") "$validation" \
             ${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"} >"$log_dir/$model.log" 2>&1; then
             echo "    done"
         else

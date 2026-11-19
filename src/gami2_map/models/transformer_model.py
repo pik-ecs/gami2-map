@@ -5,9 +5,9 @@ then (see pipeline.run_experiment):
 
     1. joins the text columns (default title + text) into one model input and tokenizes it
     2. tunes hyperparameters with Optuna on train, scoring the task's metric (tasks_settings.py)
-       on validation (skipped with --trials 0); each fit stops early once validation stops
-       improving, and with --prune-from-epoch, trials falling behind are stopped (see
-       config.py's TRANSFORMER)
+       on validation (skipped with --trials 0); with --early-stopping-patience, each fit stops
+       early once validation stops improving, and with --prune-from-epoch, trials falling
+       behind are stopped (see config.py's TRANSFORMER)
     3. trains the final model with the best settings, for the best trial's best epoch, on
        train + validation combined
     4. evaluates it once on test
@@ -226,7 +226,7 @@ def fit(
     patience: int | None = None,
     metric: str = "f1",
 ) -> Trainer:
-    """Fine-tune one model with the full set of `params` (config.py's TRANSFORMER defaults)
+    """Fine-tune one model with the full set of `params` (its checkpoint's defaults in config.py)
     and return its Trainer, with the epoch whose weights it kept as trainer.best_epoch.
     `train_data` is already tokenized to `max_length` by prepare.
 
@@ -258,7 +258,8 @@ def fit(
         per_device_train_batch_size=params["batch_size"],
         per_device_eval_batch_size=params["batch_size"],
         num_train_epochs=params["epochs"],
-        fp16=TRANSFORMER["use_amp"] and torch.cuda.is_available(),
+        # Mixed precision on a CUDA GPU: ~2-3x faster (e.g. Colab's T4), same results
+        fp16=torch.cuda.is_available(),
         save_strategy="no",
         logging_strategy="no",
         seed=seed,
@@ -299,12 +300,11 @@ SPEC = ModelSpec(
     method="transformer",
     checkpoints={key: entry["checkpoint"] for key, entry in TRANSFORMER["checkpoints"].items()},
     max_lengths={key: entry["max_length"] for key, entry in TRANSFORMER["checkpoints"].items()},
-    # The shared defaults, overridden by each checkpoint's own
-    defaults={
-        key: {**TRANSFORMER["defaults"], **entry["defaults"]}
-        for key, entry in TRANSFORMER["checkpoints"].items()
+    # Each checkpoint's own settings
+    defaults={key: entry["defaults"] for key, entry in TRANSFORMER["checkpoints"].items()},
+    search_spaces={
+        key: entry["search_space"] for key, entry in TRANSFORMER["checkpoints"].items()
     },
-    search_spaces={key: TRANSFORMER["search_space"] for key in TRANSFORMER["checkpoints"]},
     prepare=prepare,
     fit=fit,
     predict_include=include_probabilities,
@@ -314,7 +314,9 @@ SPEC = ModelSpec(
     by_epoch=True,
     early_stopping_patience=TRANSFORMER["early_stopping_patience"],
     prune_from_epoch=TRANSFORMER["prune_from_epoch"],
-    default_trials=20,
+    prune_startup_trials=TRANSFORMER["prune_startup_trials"],
+    default_trials=TRANSFORMER["default_trials"],
+    default_split=TRANSFORMER["default_split"],
 )
 
 main = make_cli(SPEC)

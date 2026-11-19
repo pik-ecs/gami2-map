@@ -48,8 +48,9 @@ class ModelSpec:
     # (model, folder) -> None
     save: Callable[[Any, Path], None]
     log_scale: frozenset[str] = frozenset()
+    # Both from config.py: Optuna trials when --trials isn't given, and "holdout" or "cv<n>"
+    # (see data/splits.py) when --split isn't
     default_trials: int = 10
-    # "holdout" or "cv<n>" (see data/splits.py); --split overrides it
     default_split: str = "holdout"
     # Per model (keyed by its --model name, e.g. logreg-tfidf): its full default settings
     # (what --trials 0 trains with), and the ranges Optuna searches (same keys)
@@ -75,6 +76,8 @@ class ModelSpec:
     # by_epoch only. Pruning: from this epoch on, tuning stops trials falling behind earlier
     # ones (see tuning.tune); holdout only. None: no pruning
     prune_from_epoch: int | None = None
+    # by_epoch only, with pruning: how many trials finish before any can be pruned
+    prune_startup_trials: int = 0
 
     def run_name(self, model_key: str) -> str:
         """e.g. classical-logreg-tfidf: the run's folder under results/<task>/."""
@@ -214,6 +217,8 @@ def run_experiment(
         results["early_stopping_patience"] = spec.early_stopping_patience
         # None: no pruning
         results["prune_from_epoch"] = spec.prune_from_epoch if trials > 0 else None
+        if results["prune_from_epoch"] is not None:
+            results["prune_startup_trials"] = spec.prune_startup_trials
     if not validation_only:
         results["test_metrics"] = test_metrics
     (run_dir / "results.json").write_text(json.dumps(results, indent=2))
@@ -306,6 +311,7 @@ def tune_and_train(
             params=params,
             trials_path=trials_path,
             prune_from_epoch=spec.prune_from_epoch,
+            prune_startup_trials=spec.prune_startup_trials,
         )
 
     if early_stopping:
@@ -524,7 +530,7 @@ def make_cli(spec: ModelSpec) -> Callable[[], None]:
             int | None,
             typer.Option(
                 min=0,
-                help="Transformers only: stop each tuning fit once the tuning metric on validation hasn't improved for this many epochs, and train the final model for the best trial's best epoch; 0 turns it off [default: config.py's]",
+                help="Transformers only: turns early stopping on; stop each tuning fit once the tuning metric on validation hasn't improved for this many epochs, and train the final model for the best trial's best epoch. Leave out (or 0) for none [default: config.py's]",
             ),
         ] = None,
         prune_from_epoch: Annotated[

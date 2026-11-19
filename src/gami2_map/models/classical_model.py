@@ -250,9 +250,8 @@ SPEC = ModelSpec(
     save=save,
     log_scale=CLASSICAL_LOG_SCALE,
     class_weight=CLASSICAL["class_weight"],
-    default_trials=30,
-    # Each trial is scored on 5 folds; classical models train in seconds, so it's cheap
-    default_split="cv5",
+    default_trials=CLASSICAL["default_trials"],
+    default_split=CLASSICAL["default_split"],
 )
 
 main = make_cli(SPEC)

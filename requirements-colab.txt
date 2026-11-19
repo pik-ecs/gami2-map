@@ -1,0 +1,21 @@
+# What train-transformer needs on Colab, instead of `uv sync` (which installs all of
+# pyproject.toml's dependencies, setfit and torch included). Versions are uv.lock's, so a
+# Colab run trains like a local one; transformers matters most (transformer_model.fit relies on
+# transformers 5's warmup_steps). torch, numpy, pandas, pyarrow and scikit-learn are left to
+# Colab's preinstalled versions: torch is its CUDA build, and the rest only load data and score.
+#
+#     pip install -r requirements-colab.txt
+#     pip install --no-deps --ignore-requires-python -e .
+#
+# Then run with RUNNER= (see scripts/common.sh):
+#
+#     RUNNER= bash scripts/run_transformer.sh
+
+transformers==5.19.0
+tokenizers==0.23.3
+accelerate==1.15.0
+datasets==4.1.1
+huggingface-hub==2.1.1
+safetensors==0.8.0
+optuna==5.0.0
+typer==0.27.0

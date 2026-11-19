@@ -6,64 +6,90 @@ SETFIT_LOG_SCALE = frozenset({"body_learning_rate"})
 CLASSICAL_LOG_SCALE = frozenset({"C"})
 
 
-# A pretrained encoder fine-tuned end to end with a classification head. The settings below
-# are shared; a checkpoint's own "defaults" override the shared ones (same keys). max_length
-# is each model's own maximum
 TRANSFORMER = {
     "checkpoints": {
         "bert": {
             "checkpoint": "bert-base-uncased",
             "max_length": 512,
-            "defaults": {},
+            "defaults": {
+                "learning_rate": 2e-5,
+                "weight_decay": 0.01,
+                "warmup_ratio": 0.1,
+                "batch_size": 16,
+                # With early stopping, the most a fit trains for
+                "epochs": 10,
+            },
+            "search_space": {"learning_rate": (1e-5, 5e-5)},
         },
-        # SciBERT: BERT trained on scientific papers, with a vocabulary built from them (SPECTER
-        # is built on it). Same size as BERT: BERT's settings
         "scibert": {
             "checkpoint": "allenai/scibert_scivocab_uncased",
             "max_length": 512,
-            "defaults": {},
+            "defaults": {
+                "learning_rate": 2e-5,
+                "weight_decay": 0.01,
+                "warmup_ratio": 0.1,
+                "batch_size": 16,
+                # With early stopping, the most a fit trains for
+                "epochs": 10,
+            },
+            "search_space": {"learning_rate": (1e-5, 5e-5)},
         },
-        # BGE: the embedder behind the best classical model (logreg-bge-base), fine-tuned end
-        # to end. A BERT-base model: BERT's settings
         "bge-base": {
             "checkpoint": "BAAI/bge-base-en-v1.5",
             "max_length": 512,
-            "defaults": {},
+            "defaults": {
+                "learning_rate": 2e-5,
+                "weight_decay": 0.01,
+                "warmup_ratio": 0.1,
+                "batch_size": 16,
+                # With early stopping, the most a fit trains for
+                "epochs": 10,
+            },
+            "search_space": {"learning_rate": (1e-5, 5e-5)},
         },
-        # ClimateBERT: DistilRoBERTa (6 layers, ~2x faster) further trained on climate text
-        # (news, corporate disclosures, research abstracts). No better settings known than
-        # BERT's; the search over learning_rate covers the difference
         "climatebert": {
             "checkpoint": "climatebert/distilroberta-base-climate-f",
             "max_length": 512,
-            "defaults": {},
+            "defaults": {
+                "learning_rate": 3e-5,
+                "weight_decay": 0.1,
+                "warmup_ratio": 0.06,
+                "batch_size": 16,
+                # With early stopping, the most a fit trains for
+                "epochs": 10,
+            },
+            "search_space": {"learning_rate": (1e-5, 1e-4)},
+        },
+        # ModernBERT reads up to 8192 tokens; capped at 512 to match the other checkpoints
+        "modernbert": {
+            "checkpoint": "answerdotai/ModernBERT-base",
+            "max_length": 512,
+            # learning_rate, weight_decay and epochs follow the ModernBERT paper's GLUE fine-tuning
+            # (Warner et al. 2024, Table 6: the most common choice across tasks; up to 10 epochs
+            # with early stopping). It gives no batch size or warmup, so those match the others
+            "defaults": {
+                "learning_rate": 5e-5,
+                "weight_decay": 5e-6,
+                "warmup_ratio": 0.1,
+                "batch_size": 16,
+                # With early stopping, the most a fit trains for
+                "epochs": 10,
+            },
+            # The learning rates the ModernBERT paper swept for fine-tuning
+            "search_space": {"learning_rate": [1e-5, 3e-5, 5e-5, 8e-5]},
         },
     },
     # Weights the cross-entropy loss so the rare include class counts as much as exclude
-    # (as for SETFIT and CLASSICAL)
     "class_weight": "balanced",
-    # Mixed precision (fp16): ~2-3x faster on a CUDA GPU (e.g. Colab's T4); ignored without one
-    "use_amp": True,
-    # Early stopping: each fit scores validation after every epoch, stops once the tuning
-    # metric hasn't improved for this many epochs and keeps the best epoch's weights; the final
-    # model then trains for the best trial's best epoch. None: always train for "epochs"
-    "early_stopping_patience": 2,
-    # Pruning: from this epoch on, tuning stops a trial after an epoch if its validation score
-    # is below the median of earlier trials' at that epoch (holdout only; see tuning.py).
-    # None: no pruning (--prune-from-epoch turns it on)
+    "early_stopping_patience": None,
     "prune_from_epoch": None,
-    "defaults": {
-        "learning_rate": 2e-5,
-        "weight_decay": 0.01,
-        "warmup_ratio": 0.1,
-        "batch_size": 16,
-        # With early stopping, the most a fit trains for
-        "epochs": 10,
-    },
-    # Epochs are left to early stopping rather than searched
-    "search_space": {
-        "learning_rate": (1e-5, 1e-4),
-    },
+    # With pruning: how many trials finish before any can be pruned, so the median has
+    # something to go on
+    "prune_startup_trials": 5,
+    # Optuna trials when --trials isn't given
+    "default_trials": 20,
+    # How tuning scores each trial when --split isn't given: "holdout" or "cv<n>"
+    "default_split": "holdout",
 }
 
 
@@ -91,9 +117,10 @@ SETFIT = {
     # For the logistic regression head: weights includes up so the rare class isn't ignored
     # at the 0.5 threshold (as for CLASSICAL)
     "class_weight": "balanced",
-    # Mixed precision (fp16) for the embedder's fine-tuning: ~2-3x faster on a CUDA GPU
-    # (e.g. Colab's T4); ignored without one
-    "use_amp": True,
+    # Optuna trials when --trials isn't given
+    "default_trials": 20,
+    # How tuning scores each trial when --split isn't given: "holdout" or "cv<n>"
+    "default_split": "holdout",
     "defaults": {
         "body_learning_rate": 2e-5,
         "num_iterations": 20,  # contrastive pairs generated per training example
@@ -151,4 +178,9 @@ CLASSICAL = {
         },
     },
     "class_weight": "balanced",
+    # Optuna trials when --trials isn't given
+    "default_trials": 30,
+    # How tuning scores each trial when --split isn't given: each trial on 5 folds, cheap
+    # since classical models train in seconds
+    "default_split": "cv5",
 }

@@ -72,7 +72,8 @@ def fit(
         batch_size=params["batch_size"],
         num_epochs=params["epochs"],
         max_length=max_length,
-        use_amp=SETFIT["use_amp"] and torch.cuda.is_available(),
+        # Mixed precision on a CUDA GPU: ~2-3x faster (e.g. Colab's T4), same results
+        use_amp=torch.cuda.is_available(),
         save_strategy="no",
         logging_strategy="no",
         seed=seed,
@@ -101,7 +102,8 @@ SPEC = ModelSpec(
     save=save,
     log_scale=SETFIT_LOG_SCALE,
     class_weight=SETFIT["class_weight"],
-    default_trials=20,
+    default_trials=SETFIT["default_trials"],
+    default_split=SETFIT["default_split"],
 )
 
 main = make_cli(SPEC)
