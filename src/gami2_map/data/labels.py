@@ -15,6 +15,7 @@ resolutions are completed, or after changing the task's settings:
 
 import json
 import logging
+from datetime import datetime
 from pathlib import Path
 from typing import Annotated
 
@@ -143,7 +144,7 @@ def summarise(df: pd.DataFrame, text_columns: list[str]) -> None:
 
 
 def write_labels(df: pd.DataFrame, path: Path, settings: dict) -> None:
-    """Write labels.parquet with `settings` (split seed, test size, counts, fingerprints)
+    """Write labels.parquet with `settings` (split seed, test size, counts, fingerprints, build time)
     stored in its metadata; load.load_settings reads them back."""
     table = pa.Table.from_pandas(df, preserve_index=False)
     metadata = {**(table.schema.metadata or {}), SETTINGS_KEY: json.dumps(settings)}
@@ -261,6 +262,7 @@ def build(
     df, settings = add_split_columns(
         df, config["splits"], test_size, seed, stratify=stratify, previous=previous
     )
+    settings["built_at"] = f"{datetime.now():%Y-%m-%dT%H%M%S}"
 
     write_labels(df, output, settings)
     logger.info(f"Wrote {output}")
