@@ -19,11 +19,13 @@ from pathlib import Path
 from typing import Annotated, Any
 
 import numpy as np
+import pandas as pd
 import typer
 from datasets import Dataset, DatasetDict, concatenate_datasets
 
 from gami2_map.data.inputs import concat_input_text
 from gami2_map.data.load import load_huggingface_splits, load_settings
+from gami2_map.data.splits import ID_COLUMN
 from gami2_map.models.metrics import TUNING_METRICS, scores
 from gami2_map.models.tuning import check_keys, search_space_for, tune
 from gami2_map.paths import OUTPUT_DIR, available_tasks
@@ -32,6 +34,10 @@ from gami2_map.tasks import data_config, task_config
 logger = logging.getLogger(__name__)
 
 TRAIN_SEED = 42
+
+# Written to the run folder with --save-predictions: one row per non-test paper, predicted
+# by the model that did not train on it (CV: out-of-fold; holdout: the validation papers)
+PREDICTIONS_FILE = "oof_predictions.csv"
 
 
 @dataclass(frozen=True)
@@ -92,6 +98,10 @@ class Fold:
     train: Dataset
     validation: Dataset
     train_sample: Dataset
+    # The validation group's name (fold_0, ... or validation) and its papers' ids, in row
+    # order, for --save-predictions (the models' inputs no longer have the id column)
+    name: str = "validation"
+    validation_ids: list[str] | None = None
 
 
 @dataclass
@@ -124,10 +134,12 @@ def run_experiment(
     split: str | None = None,
     early_stopping_patience: int | None = None,
     prune_from_epoch: int | None = None,
+    save_predictions: bool = False,
 ) -> dict:
     """Tune (on holdout validation or with CV, see `split`), train the final model, test it
     once and write results/<task>/<run>/<timestamp>/. `early_stopping_patience` (0 turns it
-    off) and `prune_from_epoch` (turns pruning on) override the spec's."""
+    off) and `prune_from_epoch` (turns pruning on) override the spec's. `save_predictions`
+    also writes the best settings' validation predictions to PREDICTIONS_FILE."""
     # 1. Settings and checks
     trials = spec.default_trials if trials is None else trials
     params, search = params or {}, search or {}
@@ -165,6 +177,9 @@ def run_experiment(
     if validation_only:
         del data["test"]
     text_columns = data_config(task)["text_columns"]
+    # Each group's paper ids, before prepare keeps only the model's input columns (it keeps
+    # every row, in order)
+    ids = {str(name): list(group[ID_COLUMN]) for name, group in data.items()}
     data = spec.prepare(concat_input_text(data, text_columns), model_key, max_length)
     logger.info({name: group.num_rows for name, group in data.items()})
 
@@ -179,6 +194,8 @@ def run_experiment(
         metric=metric,
         trials_path=run_dir / "trials.csv",
         train_final_model=not validation_only,
+        predictions_path=run_dir / PREDICTIONS_FILE if save_predictions else None,
+        ids=ids,
     )
 
     # 4. Score the final model once on test, and save it
@@ -212,6 +229,8 @@ def run_experiment(
         "params": tuned.params,
         "max_length": max_length,
         "class_weight": spec.class_weight,
+        # The validation predictions' file in this folder, or None if not saved
+        "predictions": PREDICTIONS_FILE if save_predictions else None,
     }
     if spec.by_epoch:
         results["early_stopping_patience"] = spec.early_stopping_patience
@@ -278,16 +297,28 @@ def tune_and_train(
     metric: str,
     trials_path: Path | None = None,
     train_final_model: bool = True,
+    predictions_path: Path | None = None,
+    ids: dict[str, list[str]] | None = None,
 ) -> Tuned:
     """Search `space` with Optuna (each trial scored on validation or the CV folds), then
     train the final model on all non-test data. trials=0: no search, train with `params`.
     With early stopping, the final model trains for the best trial's best epoch (for CV,
-    the mean over the folds)."""
-    folds = validation_folds(data)
+    the mean over the folds). With `predictions_path`, writes the best settings' validation
+    predictions there (see PREDICTIONS_FILE); `ids` are each group's paper ids."""
+    folds = validation_folds(data, ids)
     early_stopping = spec.early_stopping_patience is not None
+    # (settings, their validation predictions) per scored trial, with predictions_path
+    scored: list[tuple[dict, list[dict]]] = []
 
     def objective(trial_params: dict, report: Callable | None = None) -> dict[str, float]:
-        return score_trial(spec, model_key, folds, trial_params, metric, report)
+        if predictions_path is None:
+            return score_trial(spec, model_key, folds, trial_params, metric, report)
+        predictions: list[dict] = []
+        metrics = score_trial(
+            spec, model_key, folds, trial_params, metric, report, predictions
+        )
+        scored.append((trial_params, predictions))
+        return metrics
 
     if trials == 0:
         logger.info(
@@ -296,8 +327,9 @@ def tune_and_train(
         )
         best_params, space, best_validation = params, {}, {}
         # Without a final model, still score these settings so the run reports something;
-        # with early stopping, also to find how many epochs the final model trains for
-        if not train_final_model or early_stopping:
+        # with early stopping, also to find how many epochs the final model trains for; and
+        # for the predictions to save
+        if not train_final_model or early_stopping or predictions_path is not None:
             best_validation = objective(params)
             logger.info(f"Validation metrics: {best_validation}")
     else:
@@ -313,6 +345,9 @@ def tune_and_train(
             prune_from_epoch=spec.prune_from_epoch,
             prune_startup_trials=spec.prune_startup_trials,
         )
+
+    if predictions_path is not None:
+        write_predictions(predictions_path, scored, best_params)
 
     if early_stopping:
         best_params = {**best_params, "epochs": max(1, round(best_validation["epoch"]))}
@@ -331,12 +366,27 @@ def tune_and_train(
     )
 
 
-def validation_folds(data: DatasetDict) -> list[Fold]:
+def write_predictions(
+    path: Path, scored: list[tuple[dict, list[dict]]], best_params: dict
+) -> None:
+    """Write the validation predictions of the trial scored with `best_params` to `path`."""
+    for trial_params, predictions in scored:
+        if trial_params == best_params:
+            pd.DataFrame(predictions).to_csv(path, index=False)
+            logger.info(f"Wrote {len(predictions):,} validation predictions to {path}")
+            return
+    raise RuntimeError(f"No scored trial has the best settings {best_params}")
+
+
+def validation_folds(
+    data: DatasetDict, ids: dict[str, list[str]] | None = None
+) -> list[Fold]:
     """The (train, validation) pairs a trial is scored on: one for holdout; for CV, each
-    fold in turn as validation, the other folds combined as train."""
+    fold in turn as validation, the other folds combined as train. `ids`: each group's
+    paper ids, in row order, to label saved predictions."""
     # Holdout data has "train" and "validation" groups
     if "train" in data:
-        pairs = [(data["train"], data["validation"])]
+        pairs = [(data["train"], "validation")]
     else:
         # CV data has "fold_0", "fold_1", ... groups
         fold_names = [str(name) for name in data if str(name).startswith("fold_")]
@@ -345,13 +395,21 @@ def validation_folds(data: DatasetDict) -> list[Fold]:
         for validation_name in fold_names:
             train_names = [name for name in fold_names if name != validation_name]
             train_data = concatenate_datasets([data[name] for name in train_names])
-            pairs.append((train_data, data[validation_name]))
+            pairs.append((train_data, validation_name))
 
     folds = []
-    for train_data, validation in pairs:
+    for train_data, validation_name in pairs:
+        validation = data[validation_name]
+        validation_ids = ids[validation_name] if ids is not None else None
+        if validation_ids is not None and len(validation_ids) != len(validation):
+            raise ValueError(
+                f"{validation_name}: {len(validation_ids)} ids for {len(validation)} rows"
+            )
         sample_size = min(len(validation), len(train_data))
         sample = train_data.shuffle(seed=TRAIN_SEED).select(range(sample_size))
-        folds.append(Fold(train_data, validation, sample))
+        folds.append(
+            Fold(train_data, validation, sample, validation_name, validation_ids)
+        )
     return folds
 
 
@@ -362,11 +420,13 @@ def score_trial(
     trial_params: dict,
     metric: str,
     report: Callable | None = None,
+    predictions: list[dict] | None = None,
 ) -> dict[str, float]:
     """Train with `trial_params` on each fold; score on its validation set and on its train
     sample (as train_*, to spot overfitting). Several folds are averaged. by_epoch models
     also report the epoch they kept, and, given `report` (pruning, holdout only), call
-    report(epoch, scores) after each epoch."""
+    report(epoch, scores) after each epoch. Given a `predictions` list, adds one row per
+    validation paper to it: item_id, fold, label, include_probability."""
     fold_scores = []
     for fold in folds:
         fit_options = {}
@@ -398,10 +458,26 @@ def score_trial(
             output_dir=str(OUTPUT_DIR / "tuning" / spec.run_name(model_key)),
             **fit_options,
         )
+        validation_predictions = spec.predict_include(model, fold.validation)
         fold_score = validation_and_train(
-            spec.predict_include(model, fold.validation),
+            validation_predictions,
             spec.predict_include(model, fold.train_sample),
         )
+        if predictions is not None:
+            probabilities, labels = validation_predictions
+            if fold.validation_ids is None:
+                raise ValueError("Saving predictions needs the folds' paper ids")
+            predictions.extend(
+                {
+                    ID_COLUMN: item_id,
+                    "fold": fold.name,
+                    "label": int(label),
+                    "include_probability": float(probability),
+                }
+                for item_id, label, probability in zip(
+                    fold.validation_ids, labels, probabilities, strict=True
+                )
+            )
         if spec.by_epoch:
             fold_score["epoch"] = model.best_epoch
         fold_scores.append(fold_score)
@@ -541,6 +617,12 @@ def make_cli(spec: ModelSpec) -> Callable[[], None]:
                 show_default=False,
             ),
         ] = None,
+        save_predictions: Annotated[
+            bool,
+            typer.Option(
+                help=f"Also write {PREDICTIONS_FILE} to the run folder: the best settings' predicted include probability for every validation paper (with CV, out-of-fold: each paper predicted by the model that didn't train on it), for choosing a threshold"
+            ),
+        ] = False,
     ) -> None:
         logging.basicConfig(level=logging.INFO, format="%(message)s")
         try:
@@ -559,6 +641,7 @@ def make_cli(spec: ModelSpec) -> Callable[[], None]:
                 split=split,
                 early_stopping_patience=early_stopping_patience,
                 prune_from_epoch=prune_from_epoch,
+                save_predictions=save_predictions,
             )
         except BadArguments as e:
             raise typer.BadParameter(str(e)) from e

@@ -4,7 +4,8 @@
 #
 # runs `$RUNNER <command> $TASK --model <model>` for each model, one after another, with the
 # options printed by the calling script's model_args <model>, then --validation-only or
-# --no-validation-only (from VALIDATION_ONLY), then EXTRA_ARGS. Later options win, so
+# --no-validation-only (from VALIDATION_ONLY), --save-predictions or --no-save-predictions
+# (from SAVE_PREDICTIONS, false if unset), then EXTRA_ARGS. Later options win, so
 # EXTRA_ARGS (and the script's own arguments, appended to it) override the settings.
 # Each run's output goes to logs/<log name>/<timestamp>/<model>.log; a failed run is
 # reported and skipped.
@@ -25,6 +26,8 @@ run_models() {
 
     local validation=--no-validation-only
     [[ $VALIDATION_ONLY == true ]] && validation=--validation-only
+    local predictions=--no-save-predictions
+    [[ ${SAVE_PREDICTIONS:-false} == true ]] && predictions=--save-predictions
 
     local failed=() model
     for model in "$@"; do
@@ -33,7 +36,7 @@ run_models() {
         # into words on purpose
         # shellcheck disable=SC2046,SC2086
         if $RUNNER "$command" "$TASK" --model "$model" $(model_args "$model") "$validation" \
-            ${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"} >"$log_dir/$model.log" 2>&1; then
+            "$predictions" ${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"} >"$log_dir/$model.log" 2>&1; then
             echo "    done"
         else
             echo "    FAILED, see $log_dir/$model.log"
