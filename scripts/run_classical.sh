@@ -18,11 +18,16 @@ source "$(dirname "$0")/common.sh"
 TASK="inout"
 
 CLASSIFIERS=(logreg svm)
-FEATURES=(tfidf count glove mpnet)
+# Any of config.py's CLASSICAL features: tfidf, count, glove, mpnet, allenai-specter, bge-base
+FEATURES=(tfidf count glove allenai-specter mpnet bge-base)
 
 # true: tune with 5-fold CV and stop there, to compare models (no final model, test unused).
 # false: also train the final model on all folds and score it once on test
 VALIDATION_ONLY=true
+
+# true: also save the best settings' predicted include probability for every validation paper
+# (out-of-fold with CV) to oof_predictions.csv in the run folder, for choosing a threshold
+SAVE_PREDICTIONS=false
 
 # Optuna trials per feature type: tfidf / count tune C, binary, ngram_max and min_df; the
 # embedders only C

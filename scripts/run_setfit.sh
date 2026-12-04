@@ -17,12 +17,16 @@ source "$(dirname "$0")/common.sh"
 
 TASK="inout"
 
-# Any of config.py's SETFIT checkpoints: mpnet, allenai
+# Any of config.py's SETFIT checkpoints: mpnet, allenai-specter, bge-base
 MODELS=(mpnet)
 
 # true: tune on validation only (no final model, test unused). false: train the final model
 # on train + validation and score it once on test
 VALIDATION_ONLY=true
+
+# true: also save the best settings' predicted include probability for every validation paper
+# (out-of-fold with CV) to oof_predictions.csv in the run folder, for choosing a threshold
+SAVE_PREDICTIONS=false
 
 TRIALS=0
 
